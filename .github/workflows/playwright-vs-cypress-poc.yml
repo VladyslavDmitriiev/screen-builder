@@ -1,0 +1,78 @@
+name: Playwright vs Cypress PoC (Task.spec.js)
+
+on:
+  push:
+    branches: ["feat/playwright-task-spec-poc"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  compare-task-spec:
+    name: Compare Cypress vs Playwright on same runner (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Install dependencies (npm ci)
+        run: npm ci
+
+      - name: Install @playwright/test and Chromium
+        run: |
+          npm install --no-save @playwright/test
+          npx playwright install --with-deps chromium
+
+      - name: Start Cypress timer
+        run: echo "CYPRESS_T0=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Run Cypress baseline (Task.spec.js, Electron, no Cloud recording)
+        uses: cypress-io/github-action@v7.4.8
+        with:
+          browser: electron
+          install: false
+          start: npm run dev
+          wait-on: "http://localhost:5173/"
+          config-file: cypress.config.js
+          spec: tests/e2e/specs/Task.spec.js
+          record: false
+
+      - name: Record Cypress duration
+        run: echo "CYPRESS_SECONDS=$(( $(date +%s) - CYPRESS_T0 ))" >> "$GITHUB_ENV"
+
+      - name: Run Playwright port (tests/playwright/Task.spec.js, Chromium)
+        run: |
+          T0=$(date +%s)
+          npx playwright test
+          T1=$(date +%s)
+          echo "PLAYWRIGHT_SECONDS=$((T1 - T0))" >> "$GITHUB_ENV"
+
+      - name: Publish timing comparison summary
+        if: always()
+        run: |
+          {
+            echo "## Same-Runner Comparison (ubuntu-latest, Node 20)"
+            echo ""
+            echo "| Runner | Browser | Spec | Wall Time (s) |"
+            echo "|---|---|---|---:|"
+            echo "| Cypress 13.6.3 | Electron 114 | \`tests/e2e/specs/Task.spec.js\` | ${CYPRESS_SECONDS:-n/a} |"
+            echo "| Playwright | Chromium | \`tests/playwright/Task.spec.js\` | ${PLAYWRIGHT_SECONDS:-n/a} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Playwright HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report
+          retention-days: 14
